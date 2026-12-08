@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 mod win_api {
     use std::time::Duration;
-    use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+    use windows::Win32::Foundation::{POINT, LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, SendMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
     };
@@ -168,30 +168,66 @@ impl eframe::App for MonitorApp {
                 let rect = ui.max_rect();
 
                 if let Some(tex) = &self.bg_texture {
-                    egui::Image::new(tex).paint_at(ui, rect);
+                    egui::Image::new(tex)
+                        .uv(egui::Rect::from_min_max(
+                            egui::pos2(0.0, 0.0),
+                            egui::pos2(1.0, 1.0),
+                        ))
+                        .paint_at(ui, rect);
+                }
+
+                // Верхняя панель: перетаскивание за любую свободную область заголовка
+                let title_bar_rect = egui::Rect::from_min_size(
+                    rect.min,
+                    egui::vec2(rect.width() - 74.0, 32.0),
+                );
+                let drag_resp = ui.interact(
+                    title_bar_rect,
+                    ui.id().with("title_drag"),
+                    egui::Sense::drag(),
+                );
+                if drag_resp.drag_started() || drag_resp.is_pointer_button_down_on() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
                 ui.horizontal(|ui| {
-                    let title_resp = ui.label(
+                    ui.add_space(10.0);
+                    ui.label(
                         egui::RichText::new("Monitor Off")
                             .strong()
                             .color(egui::Color32::WHITE),
                     );
-                    if title_resp.drag_started() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("✕").clicked() {
+                        let close_btn = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new("x")
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 120))
+                            .min_size(egui::vec2(32.0, 28.0)),
+                        );
+                        if close_btn.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        if ui.button("─").clicked() {
+
+                        let min_btn = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new("-")
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 120))
+                            .min_size(egui::vec2(32.0, 28.0)),
+                        );
+                        if min_btn.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
                     });
                 });
 
-                ui.add_space(50.0);
+                ui.add_space(78.0);
 
                 ui.vertical_centered(|ui| {
                     if let Some(rem) = self.remaining_secs {
@@ -211,61 +247,71 @@ impl eframe::App for MonitorApp {
                         }
                     } else {
                         egui::Frame::none()
-                            .fill(egui::Color32::from_rgba_premultiplied(20, 20, 25, 190))
+                            .fill(egui::Color32::from_rgba_premultiplied(20, 20, 25, 195))
                             .inner_margin(10.0)
                             .rounding(6.0)
                             .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new("Укажите время выключения")
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                );
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::DragValue::new(&mut self.value).range(1..=86400),
+                                ui.set_max_width(185.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Укажите время выключения")
+                                            .size(12.0)
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
                                     );
-                                    egui::ComboBox::from_id_salt("unit_combo")
-                                        .selected_text(match self.unit {
-                                            TimeUnit::Seconds => "секунд",
-                                            TimeUnit::Minutes => "минут",
-                                        })
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(
-                                                &mut self.unit,
-                                                TimeUnit::Seconds,
-                                                "секунд",
-                                            );
-                                            ui.selectable_value(
-                                                &mut self.unit,
-                                                TimeUnit::Minutes,
-                                                "минут",
-                                            );
-                                        });
-                                });
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("СТАРТ")
-                                                    .strong()
-                                                    .color(egui::Color32::WHITE),
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::DragValue::new(&mut self.value)
+                                                .range(1..=86400),
+                                        );
+                                        egui::ComboBox::from_id_salt("unit_combo")
+                                            .selected_text(match self.unit {
+                                                TimeUnit::Seconds => "секунд",
+                                                TimeUnit::Minutes => "минут",
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.unit,
+                                                    TimeUnit::Seconds,
+                                                    "секунд",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.unit,
+                                                    TimeUnit::Minutes,
+                                                    "минут",
+                                                );
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new("СТАРТ")
+                                                        .strong()
+                                                        .color(egui::Color32::WHITE),
+                                                )
+                                                .fill(egui::Color32::from_rgb(190, 45, 55)),
                                             )
-                                            .fill(egui::Color32::from_rgb(190, 45, 55)),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.start_countdown();
-                                    }
-                                    if ui.button("Фон").clicked() {
-                                        if let Some(path) = rfd::FileDialog::new()
-                                            .add_filter("Изображения", &["png", "jpg", "jpeg", "bmp"])
-                                            .pick_file()
+                                            .clicked()
                                         {
-                                            let p_str = path.to_string_lossy().to_string();
-                                            self.load_background(ctx, &p_str);
-                                            let _ = fs::write(&self.config_file, &p_str);
+                                            self.start_countdown();
                                         }
-                                    }
+                                        if ui.button("Фон").clicked() {
+                                            if let Some(path) = rfd::FileDialog::new()
+                                                .add_filter(
+                                                    "Изображения",
+                                                    &["png", "jpg", "jpeg", "bmp"],
+                                                )
+                                                .pick_file()
+                                            {
+                                                let p_str = path.to_string_lossy().to_string();
+                                                self.load_background(ctx, &p_str);
+                                                let _ = fs::write(&self.config_file, &p_str);
+                                            }
+                                        }
+                                    });
                                 });
                             });
                     }
