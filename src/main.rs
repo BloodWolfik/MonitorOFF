@@ -8,29 +8,29 @@ use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, GetStockObject, GetSysColor,
-    InvalidateRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, StretchBlt, TextOutW,
-    HBITMAP, HDC, HFONT, HGDIOBJ, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetObjectW,
+    GetStockObject, InvalidateRect, Rectangle, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
+    StretchBlt, TextOutW, BITMAP, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, PAINTSTRUCT, PS_SOLID,
+    SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{
-    WC_COMBOBOXW, WC_EDITW,
-};
+use windows_sys::Win32::UI::Controls::{ES_AUTOHSCROLL, ES_NUMBER, WC_COMBOBOXW, WC_EDITW};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::Shell::{GetOpenFileNameW, OPENFILENAMEW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, GetWindowTextW, LoadImageW, MessageBoxW, PostQuitMessage,
-    RegisterClassExW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
-    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CS_HREDRAW, CS_VREDRAW,
-    ES_AUTOHSCROLL, ES_NUMBER, HMENU, HWND_BROADCAST, IDOK, IMAGE_BITMAP, LR_LOADFROMFILE,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, KillTimer, LoadCursorW,
+    LoadImageW, MessageBoxW, PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer,
+    SetWindowLongPtrW, SetWindowTextW, ShowWindow, TranslateMessage, CB_ADDSTRING, CB_GETCURSEL,
+    CB_SETCURSEL, CBS_DROPDOWNLIST, CS_HREDRAW, CS_VREDRAW, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+    GWLP_USERDATA, HMENU, HWND_BROADCAST, IDC_ARROW, IMAGE_BITMAP, IMAGE_ICON, LR_LOADFROMFILE,
     MB_ICONERROR, MB_OK, MSG, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, SC_MONITORPOWER, SM_CXSCREEN,
     SM_CYSCREEN, SW_HIDE, SW_MINIMIZE, SW_SHOW, VK_ESCAPE, WM_COMMAND, WM_CREATE, WM_DESTROY,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_PAINT, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW,
-    WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETFONT, WM_SYSCOMMAND, WM_TIMER,
+    WNDCLASSEXW, WS_CHILD, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
 const WIN_W: i32 = 450;
@@ -96,10 +96,8 @@ struct AppState {
     font_bold: HFONT,
     font_timer: HFONT,
 
-    brush_bg: windows_sys::Win32::Graphics::Gdi::HBRUSH,
-    brush_panel: windows_sys::Win32::Graphics::Gdi::HBRUSH,
-    brush_accent: windows_sys::Win32::Graphics::Gdi::HBRUSH,
-    brush_btn: windows_sys::Win32::Graphics::Gdi::HBRUSH,
+    brush_bg: HBRUSH,
+    brush_panel: HBRUSH,
 
     hwnd_edit: HWND,
     hwnd_combo: HWND,
@@ -173,8 +171,6 @@ impl AppState {
             font_timer,
             brush_bg: CreateSolidBrush(rgb(25, 25, 30)),
             brush_panel: CreateSolidBrush(rgb(35, 35, 42)),
-            brush_accent: CreateSolidBrush(rgb(190, 45, 55)),
-            brush_btn: CreateSolidBrush(rgb(55, 55, 65)),
             hwnd_edit: null_mut(),
             hwnd_combo: null_mut(),
             hwnd_btn_start: null_mut(),
@@ -208,21 +204,20 @@ impl AppState {
             return false;
         }
 
-        // Узнаём размеры bitmap через временный DC
-        let hdc_screen = windows_sys::Win32::Graphics::Gdi::GetDC(null_mut());
+        let hdc_screen = GetDC(null_mut());
         let hdc_mem = CreateCompatibleDC(hdc_screen);
         let old = SelectObject(hdc_mem, handle);
 
-        let mut bm: windows_sys::Win32::Graphics::Gdi::BITMAP = zeroed();
-        let ok = windows_sys::Win32::Graphics::Gdi::GetObjectW(
+        let mut bm: BITMAP = zeroed();
+        let ok = GetObjectW(
             handle,
-            size_of::<windows_sys::Win32::Graphics::Gdi::BITMAP>() as i32,
+            size_of::<BITMAP>() as i32,
             &mut bm as *mut _ as *mut _,
         ) != 0;
 
         SelectObject(hdc_mem, old);
         DeleteDC(hdc_mem);
-        windows_sys::Win32::Graphics::Gdi::ReleaseDC(null_mut(), hdc_screen);
+        ReleaseDC(null_mut(), hdc_screen);
 
         if !ok || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
             DeleteObject(handle);
@@ -254,16 +249,13 @@ unsafe fn draw_text_centered(hdc: HDC, text: &str, rect: &mut RECT, color: COLOR
     let old_mode = SetBkMode(hdc, TRANSPARENT as i32);
 
     let wide = to_wide(text);
-    // Длина без завершающего 0
     let len = wide.len().saturating_sub(1) as i32;
-    windows_sys::Win32::Graphics::Gdi::DrawTextW(
+    DrawTextW(
         hdc,
         wide.as_ptr(),
         len,
         rect,
-        windows_sys::Win32::Graphics::Gdi::DT_CENTER
-            | windows_sys::Win32::Graphics::Gdi::DT_VCENTER
-            | windows_sys::Win32::Graphics::Gdi::DT_SINGLELINE,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
     SetBkMode(hdc, old_mode);
@@ -308,6 +300,10 @@ unsafe fn pick_bmp_file(hwnd: HWND) -> Option<String> {
     None
 }
 
+unsafe fn get_state(hwnd: HWND) -> *mut AppState {
+    GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -318,14 +314,10 @@ unsafe extern "system" fn wnd_proc(
         WM_CREATE => {
             let state = Box::new(AppState::new());
             let state_ptr = Box::into_raw(state);
-            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(
-                hwnd,
-                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                state_ptr as isize,
-            );
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
 
             let st = &mut *state_ptr;
-            let hinst = GetModuleHandleW(null()) as windows_sys::Win32::Foundation::HINSTANCE;
+            let hinst = GetModuleHandleW(null()) as HINSTANCE;
 
             // Кнопки заголовка
             st.hwnd_btn_min = CreateWindowExW(
@@ -358,11 +350,16 @@ unsafe extern "system" fn wnd_proc(
             );
 
             // Поле ввода времени
+            let edit_style = WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
+                | (ES_NUMBER as u32)
+                | (ES_AUTOHSCROLL as u32);
             st.hwnd_edit = CreateWindowExW(
                 0,
                 WC_EDITW,
                 to_wide("60").as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
+                edit_style,
                 132,
                 167,
                 60,
@@ -372,19 +369,14 @@ unsafe extern "system" fn wnd_proc(
                 hinst,
                 null(),
             );
-            SendMessageW(
-                st.hwnd_edit,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_SETFONT,
-                st.font_ui as WPARAM,
-                1,
-            );
+            SendMessageW(st.hwnd_edit, WM_SETFONT, st.font_ui as WPARAM, 1);
 
             // Выпадающий список единиц измерения
             st.hwnd_combo = CreateWindowExW(
                 0,
                 WC_COMBOBOXW,
                 null(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST as u32,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | (CBS_DROPDOWNLIST as u32),
                 196,
                 167,
                 88,
@@ -394,12 +386,7 @@ unsafe extern "system" fn wnd_proc(
                 hinst,
                 null(),
             );
-            SendMessageW(
-                st.hwnd_combo,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_SETFONT,
-                st.font_ui as WPARAM,
-                1,
-            );
+            SendMessageW(st.hwnd_combo, WM_SETFONT, st.font_ui as WPARAM, 1);
             SendMessageW(
                 st.hwnd_combo,
                 CB_ADDSTRING,
@@ -429,12 +416,7 @@ unsafe extern "system" fn wnd_proc(
                 hinst,
                 null(),
             );
-            SendMessageW(
-                st.hwnd_btn_start,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_SETFONT,
-                st.font_bold as WPARAM,
-                1,
-            );
+            SendMessageW(st.hwnd_btn_start, WM_SETFONT, st.font_bold as WPARAM, 1);
 
             // Кнопка Фон
             st.hwnd_btn_bg = CreateWindowExW(
@@ -451,12 +433,7 @@ unsafe extern "system" fn wnd_proc(
                 hinst,
                 null(),
             );
-            SendMessageW(
-                st.hwnd_btn_bg,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_SETFONT,
-                st.font_ui as WPARAM,
-                1,
-            );
+            SendMessageW(st.hwnd_btn_bg, WM_SETFONT, st.font_ui as WPARAM, 1);
 
             // Кнопка ОТМЕНА (Esc)
             st.hwnd_btn_cancel = CreateWindowExW(
@@ -473,12 +450,7 @@ unsafe extern "system" fn wnd_proc(
                 hinst,
                 null(),
             );
-            SendMessageW(
-                st.hwnd_btn_cancel,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_SETFONT,
-                st.font_bold as WPARAM,
-                1,
-            );
+            SendMessageW(st.hwnd_btn_cancel, WM_SETFONT, st.font_bold as WPARAM, 1);
 
             // Загрузка сохранённого пути фона
             if let Ok(saved) = fs::read_to_string(CONFIG_FILE) {
@@ -503,16 +475,13 @@ unsafe extern "system" fn wnd_proc(
 
         WM_KEYDOWN => {
             if wparam == VK_ESCAPE as WPARAM {
-                let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                    hwnd,
-                    windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                ) as *mut AppState;
+                let ptr = get_state(hwnd);
                 if !ptr.is_null() {
                     let st = &mut *ptr;
                     if st.running {
                         st.running = false;
                         st.deadline = None;
-                        windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, TIMER_ID);
+                        KillTimer(hwnd, TIMER_ID);
                         st.update_visibility();
                         InvalidateRect(hwnd, null(), 1);
                     }
@@ -523,10 +492,7 @@ unsafe extern "system" fn wnd_proc(
 
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as isize;
-            let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                hwnd,
-                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-            ) as *mut AppState;
+            let ptr = get_state(hwnd);
             if ptr.is_null() {
                 return 0;
             }
@@ -573,7 +539,7 @@ unsafe extern "system" fn wnd_proc(
                 ID_BTN_CANCEL => {
                     st.running = false;
                     st.deadline = None;
-                    windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, TIMER_ID);
+                    KillTimer(hwnd, TIMER_ID);
                     st.update_visibility();
                     InvalidateRect(hwnd, null(), 1);
                 }
@@ -584,10 +550,7 @@ unsafe extern "system" fn wnd_proc(
 
         WM_TIMER => {
             if wparam == TIMER_ID {
-                let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                    hwnd,
-                    windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                ) as *mut AppState;
+                let ptr = get_state(hwnd);
                 if ptr.is_null() {
                     return 0;
                 }
@@ -598,7 +561,7 @@ unsafe extern "system" fn wnd_proc(
                     if now >= target {
                         st.running = false;
                         st.deadline = None;
-                        windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, TIMER_ID);
+                        KillTimer(hwnd, TIMER_ID);
                         ShowWindow(hwnd, SW_HIDE);
 
                         thread::spawn(move || {
@@ -626,10 +589,7 @@ unsafe extern "system" fn wnd_proc(
         }
 
         WM_PAINT => {
-            let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                hwnd,
-                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-            ) as *mut AppState;
+            let ptr = get_state(hwnd);
             let mut ps: PAINTSTRUCT = zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
 
@@ -638,7 +598,6 @@ unsafe extern "system" fn wnd_proc(
             let w = client.right - client.left;
             let h = client.bottom - client.top;
 
-            // Двойная буферизация через memory DC
             let mem_dc = CreateCompatibleDC(hdc);
             let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
             let old_bmp = SelectObject(mem_dc, mem_bmp as HGDIOBJ);
@@ -672,7 +631,7 @@ unsafe extern "system" fn wnd_proc(
                 let pen = CreatePen(PS_SOLID, 1, rgb(0, 0, 0));
                 let old_pen = SelectObject(mem_dc, pen as HGDIOBJ);
                 let old_brush = SelectObject(mem_dc, GetStockObject(5)); // NULL_BRUSH
-                windows_sys::Win32::Graphics::Gdi::Rectangle(mem_dc, 0, 0, w, h);
+                Rectangle(mem_dc, 0, 0, w, h);
                 SelectObject(mem_dc, old_brush);
                 SelectObject(mem_dc, old_pen);
                 DeleteObject(pen as HGDIOBJ);
@@ -681,7 +640,7 @@ unsafe extern "system" fn wnd_proc(
                 draw_text_left(mem_dc, "Monitor Off", 12, 8, rgb(255, 255, 255), st.font_bold);
 
                 if !st.running {
-                    let mut panel_rect = RECT {
+                    let panel_rect = RECT {
                         left: 122,
                         top: 138,
                         right: 328,
@@ -719,126 +678,4 @@ unsafe extern "system" fn wnd_proc(
 
                     let rem = st.remaining_secs;
                     let hours = rem / 3600;
-                    let mins = (rem % 3600) / 60;
-                    let secs = rem % 60;
-                    let time_str = if hours > 0 {
-                        format!("{hours:02}:{mins:02}:{secs:02}")
-                    } else {
-                        format!("{mins:02}:{secs:02}")
-                    };
-
-                    let mut val_rect = RECT {
-                        left: 50,
-                        top: 166,
-                        right: 400,
-                        bottom: 202,
-                    };
-                    draw_text_centered(
-                        mem_dc,
-                        &time_str,
-                        &mut val_rect,
-                        rgb(255, 80, 80),
-                        st.font_timer,
-                    );
-                }
-            }
-
-            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-            SelectObject(mem_dc, old_bmp);
-            DeleteObject(mem_bmp as HGDIOBJ);
-            DeleteDC(mem_dc);
-
-            EndPaint(hwnd, &ps);
-            0
-        }
-
-        WM_DESTROY => {
-            let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                hwnd,
-                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-            ) as *mut AppState;
-            if !ptr.is_null() {
-                let mut st = Box::from_raw(ptr);
-                st.clear_bg();
-                DeleteObject(st.font_ui as HGDIOBJ);
-                DeleteObject(st.font_bold as HGDIOBJ);
-                DeleteObject(st.font_timer as HGDIOBJ);
-                DeleteObject(st.brush_bg as HGDIOBJ);
-                DeleteObject(st.brush_panel as HGDIOBJ);
-                DeleteObject(st.brush_accent as HGDIOBJ);
-                DeleteObject(st.brush_btn as HGDIOBJ);
-            }
-            PostQuitMessage(0);
-            0
-        }
-
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-fn main() {
-    unsafe {
-        let hinst = GetModuleHandleW(null()) as windows_sys::Win32::Foundation::HINSTANCE;
-        let class_name = to_wide("MonitorOffGdiWindow");
-
-        let icon = LoadImageW(
-            hinst,
-            1 as *const u16,
-            windows_sys::Win32::UI::WindowsAndMessaging::IMAGE_ICON,
-            0,
-            0,
-            0,
-        );
-
-        let mut wc: WNDCLASSEXW = zeroed();
-        wc.cbSize = size_of::<WNDCLASSEXW>() as u32;
-        wc.style = CS_HREDRAW | CS_VREDRAW;
-        wc.lpfnWndProc = Some(wnd_proc);
-        wc.hInstance = hinst;
-        wc.hIcon = icon;
-        wc.hIconSm = icon;
-        wc.hCursor = windows_sys::Win32::UI::WindowsAndMessaging::LoadCursorW(
-            null_mut(),
-            windows_sys::Win32::UI::WindowsAndMessaging::IDC_ARROW,
-        );
-        wc.hbrBackground = GetSysColor(5) as windows_sys::Win32::Graphics::Gdi::HBRUSH;
-        wc.lpszClassName = class_name.as_ptr();
-
-        RegisterClassExW(&wc);
-
-        let screen_w = GetSystemMetrics(SM_CXSCREEN);
-        let screen_h = GetSystemMetrics(SM_CYSCREEN);
-        let x = (screen_w - WIN_W) / 2;
-        let y = (screen_h - WIN_H) / 2;
-
-        let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST,
-            class_name.as_ptr(),
-            to_wide("Monitor Off").as_ptr(),
-            WS_POPUP | WS_VISIBLE,
-            x,
-            y,
-            WIN_W,
-            WIN_H,
-            null_mut(),
-            null_mut(),
-            hinst,
-            null(),
-        );
-
-        if hwnd.is_null() {
-            return;
-        }
-
-        ShowWindow(hwnd, SW_SHOW);
-        let _ = SetWindowTextW(hwnd, to_wide("Monitor Off").as_ptr());
-
-        let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-
-        let _ = IDOK;
-    }
-}
+                    let mins = (rem %
