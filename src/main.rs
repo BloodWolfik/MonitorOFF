@@ -135,6 +135,29 @@ fn format_time(secs: u32) -> String {
     }
 }
 
+fn draw_top_bar_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id_salt: &str,
+    symbol: &str,
+) -> bool {
+    let resp = ui.interact(rect, ui.id().with(id_salt), egui::Sense::click());
+    let bg = if resp.hovered() {
+        egui::Color32::from_rgba_premultiplied(90, 90, 100, 170)
+    } else {
+        egui::Color32::from_rgba_premultiplied(20, 20, 25, 110)
+    };
+    ui.painter().rect_filled(rect, 0.0, bg);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        symbol,
+        egui::FontId::proportional(15.0),
+        egui::Color32::WHITE,
+    );
+    resp.clicked()
+}
+
 impl eframe::App for MonitorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.remaining_secs.is_some() {
@@ -165,157 +188,212 @@ impl eframe::App for MonitorApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(egui::Color32::from_rgb(25, 25, 30)))
             .show(ctx, |ui| {
-                let rect = ui.max_rect();
+                let win_rect = ui.max_rect();
 
+                // 1. Фон на всё окно
                 if let Some(tex) = &self.bg_texture {
                     egui::Image::new(tex)
                         .uv(egui::Rect::from_min_max(
                             egui::pos2(0.0, 0.0),
                             egui::pos2(1.0, 1.0),
                         ))
-                        .paint_at(ui, rect);
+                        .paint_at(ui, win_rect);
                 }
 
-                // Верхняя панель: перетаскивание за любую свободную область заголовка
-                let title_bar_rect = egui::Rect::from_min_size(
-                    rect.min,
-                    egui::vec2(rect.width() - 74.0, 32.0),
+                // 2. Зона перетаскивания окна за верхнюю полосу (кроме кнопок справа)
+                let btn_w = 36.0;
+                let btn_h = 32.0;
+                let drag_rect = egui::Rect::from_min_size(
+                    win_rect.min,
+                    egui::vec2((win_rect.width() - btn_w * 2.0).max(0.0), btn_h),
                 );
                 let drag_resp = ui.interact(
-                    title_bar_rect,
-                    ui.id().with("title_drag"),
+                    drag_rect,
+                    ui.id().with("titlebar_drag"),
                     egui::Sense::drag(),
                 );
                 if drag_resp.drag_started() || drag_resp.is_pointer_button_down_on() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new("Monitor Off")
-                            .strong()
-                            .color(egui::Color32::WHITE),
+                // Заголовок "Monitor Off" слева вверху
+                let title_pos = egui::pos2(win_rect.left() + 12.0, win_rect.top() + 8.0);
+                ui.painter().text(
+                    title_pos,
+                    egui::Align2::LEFT_TOP,
+                    "Monitor Off",
+                    egui::FontId::proportional(14.5),
+                    egui::Color32::WHITE,
+                );
+
+                // Кнопки "-" и "×" в правом верхнем углу
+                let min_rect = egui::Rect::from_min_size(
+                    egui::pos2(win_rect.right() - btn_w * 2.0, win_rect.top()),
+                    egui::vec2(btn_w, btn_h),
+                );
+                let close_rect = egui::Rect::from_min_size(
+                    egui::pos2(win_rect.right() - btn_w, win_rect.top()),
+                    egui::vec2(btn_w, btn_h),
+                );
+
+                if draw_top_bar_button(ui, min_rect, "btn_min", "-") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                if draw_top_bar_button(ui, close_rect, "btn_close", "×") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+
+                // 3. Нижняя панель настроек или обратного отсчёта по центру внизу
+                if let Some(rem) = self.remaining_secs {
+                    let timer_rect = egui::Rect::from_min_size(
+                        egui::pos2(win_rect.center().x - 160.0, win_rect.bottom() - 108.0),
+                        egui::vec2(320.0, 92.0),
                     );
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close_btn = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new("x")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 120))
-                            .min_size(egui::vec2(32.0, 28.0)),
-                        );
-                        if close_btn.clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-
-                        let min_btn = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new("-")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(egui::Color32::from_rgba_premultiplied(0, 0, 0, 120))
-                            .min_size(egui::vec2(32.0, 28.0)),
-                        );
-                        if min_btn.clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                    });
-                });
-
-                ui.add_space(78.0);
-
-                ui.vertical_centered(|ui| {
-                    if let Some(rem) = self.remaining_secs {
-                        ui.label(
-                            egui::RichText::new("Выключение монитора через:")
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        );
-                        ui.label(
-                            egui::RichText::new(format_time(rem))
-                                .size(28.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(255, 80, 80)),
-                        );
-                        if ui.button("ОТМЕНА (Esc)").clicked() {
-                            self.cancel_countdown();
-                        }
-                    } else {
-                        egui::Frame::none()
-                            .fill(egui::Color32::from_rgba_premultiplied(20, 20, 25, 195))
-                            .inner_margin(10.0)
-                            .rounding(6.0)
-                            .show(ui, |ui| {
-                                ui.set_max_width(185.0);
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgba_premultiplied(20, 20, 25, 195))
+                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                        .rounding(4.0)
+                        .show_inside(ui, |ui| {
+                            ui.set_clip_rect(timer_rect);
+                            ui.allocate_ui_at_rect(timer_rect, |ui| {
                                 ui.vertical_centered(|ui| {
                                     ui.label(
-                                        egui::RichText::new("Укажите время выключения")
-                                            .size(12.0)
+                                        egui::RichText::new("Выключение монитора через:")
+                                            .size(12.5)
                                             .strong()
                                             .color(egui::Color32::WHITE),
                                     );
-                                    ui.add_space(4.0);
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::DragValue::new(&mut self.value)
-                                                .range(1..=86400),
-                                        );
-                                        egui::ComboBox::from_id_salt("unit_combo")
-                                            .selected_text(match self.unit {
-                                                TimeUnit::Seconds => "секунд",
-                                                TimeUnit::Minutes => "минут",
-                                            })
-                                            .show_ui(ui, |ui| {
-                                                ui.selectable_value(
-                                                    &mut self.unit,
-                                                    TimeUnit::Seconds,
-                                                    "секунд",
-                                                );
-                                                ui.selectable_value(
-                                                    &mut self.unit,
-                                                    TimeUnit::Minutes,
-                                                    "минут",
-                                                );
-                                            });
-                                    });
-                                    ui.add_space(4.0);
-                                    ui.horizontal(|ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("СТАРТ")
-                                                        .strong()
-                                                        .color(egui::Color32::WHITE),
-                                                )
-                                                .fill(egui::Color32::from_rgb(190, 45, 55)),
+                                    ui.label(
+                                        egui::RichText::new(format_time(rem))
+                                            .size(26.0)
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(255, 80, 80)),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new("ОТМЕНА (Esc)")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(egui::Color32::WHITE),
                                             )
-                                            .clicked()
-                                        {
-                                            self.start_countdown();
-                                        }
-                                        if ui.button("Фон").clicked() {
-                                            if let Some(path) = rfd::FileDialog::new()
-                                                .add_filter(
-                                                    "Изображения",
-                                                    &["png", "jpg", "jpeg", "bmp"],
-                                                )
-                                                .pick_file()
-                                            {
-                                                let p_str = path.to_string_lossy().to_string();
-                                                self.load_background(ctx, &p_str);
-                                                let _ = fs::write(&self.config_file, &p_str);
-                                            }
-                                        }
-                                    });
+                                            .fill(egui::Color32::from_rgb(65, 65, 75))
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.cancel_countdown();
+                                    }
                                 });
                             });
-                    }
-                });
+                        });
+                } else {
+                    let panel_w = 198.0;
+                    let panel_h = 84.0;
+                    let panel_rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            win_rect.center().x - panel_w * 0.5,
+                            win_rect.bottom() - panel_h - 14.0,
+                        ),
+                        egui::vec2(panel_w, panel_h),
+                    );
+
+                    ui.painter().rect_filled(
+                        panel_rect,
+                        2.0,
+                        egui::Color32::from_rgba_premultiplied(22, 22, 27, 215),
+                    );
+
+                    let inner_rect = panel_rect.shrink2(egui::vec2(10.0, 6.0));
+                    ui.allocate_ui_at_rect(inner_rect, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("Укажите время выключения")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            );
+                            ui.add_space(5.0);
+
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [62.0, 22.0],
+                                    egui::DragValue::new(&mut self.value).range(1..=86400),
+                                );
+                                ui.add_sized(
+                                    [86.0, 22.0],
+                                    egui::ComboBox::from_id_salt("unit_combo")
+                                        .selected_text(match self.unit {
+                                            TimeUnit::Seconds => "секунд",
+                                            TimeUnit::Minutes => "минут",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut self.unit,
+                                                TimeUnit::Seconds,
+                                                "секунд",
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.unit,
+                                                TimeUnit::Minutes,
+                                                "минут",
+                                            );
+                                        })
+                                        .response,
+                                );
+                            });
+
+                            ui.add_space(5.0);
+
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_sized(
+                                        [76.0, 24.0],
+                                        egui::Button::new(
+                                            egui::RichText::new("СТАРТ")
+                                                .size(12.0)
+                                                .strong()
+                                                .color(egui::Color32::WHITE),
+                                        )
+                                        .fill(egui::Color32::from_rgb(190, 45, 55))
+                                        .rounding(0.0)
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_countdown();
+                                }
+
+                                if ui
+                                    .add_sized(
+                                        [76.0, 24.0],
+                                        egui::Button::new(
+                                            egui::RichText::new("Фон")
+                                                .size(12.0)
+                                                .color(egui::Color32::from_rgb(225, 225, 232)),
+                                        )
+                                        .fill(egui::Color32::from_rgb(58, 58, 66))
+                                        .rounding(0.0)
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter(
+                                            "Изображения",
+                                            &["png", "jpg", "jpeg", "bmp"],
+                                        )
+                                        .pick_file()
+                                    {
+                                        let p_str = path.to_string_lossy().to_string();
+                                        self.load_background(ctx, &p_str);
+                                        let _ = fs::write(&self.config_file, &p_str);
+                                    }
+                                }
+                            });
+                        });
+                    });
+                }
             });
     }
 }
