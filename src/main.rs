@@ -8,7 +8,9 @@ use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetObjectW,
@@ -319,7 +321,6 @@ unsafe extern "system" fn wnd_proc(
             let st = &mut *state_ptr;
             let hinst = GetModuleHandleW(null()) as HINSTANCE;
 
-            // Кнопки заголовка
             st.hwnd_btn_min = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
@@ -349,7 +350,6 @@ unsafe extern "system" fn wnd_proc(
                 null(),
             );
 
-            // Поле ввода времени
             let edit_style = WS_CHILD
                 | WS_VISIBLE
                 | WS_TABSTOP
@@ -371,7 +371,6 @@ unsafe extern "system" fn wnd_proc(
             );
             SendMessageW(st.hwnd_edit, WM_SETFONT, st.font_ui as WPARAM, 1);
 
-            // Выпадающий список единиц измерения
             st.hwnd_combo = CreateWindowExW(
                 0,
                 WC_COMBOBOXW,
@@ -401,7 +400,6 @@ unsafe extern "system" fn wnd_proc(
             );
             SendMessageW(st.hwnd_combo, CB_SETCURSEL, 0, 0);
 
-            // Кнопка СТАРТ
             st.hwnd_btn_start = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
@@ -418,7 +416,6 @@ unsafe extern "system" fn wnd_proc(
             );
             SendMessageW(st.hwnd_btn_start, WM_SETFONT, st.font_bold as WPARAM, 1);
 
-            // Кнопка Фон
             st.hwnd_btn_bg = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
@@ -435,7 +432,6 @@ unsafe extern "system" fn wnd_proc(
             );
             SendMessageW(st.hwnd_btn_bg, WM_SETFONT, st.font_ui as WPARAM, 1);
 
-            // Кнопка ОТМЕНА (Esc)
             st.hwnd_btn_cancel = CreateWindowExW(
                 0,
                 to_wide("BUTTON").as_ptr(),
@@ -452,7 +448,6 @@ unsafe extern "system" fn wnd_proc(
             );
             SendMessageW(st.hwnd_btn_cancel, WM_SETFONT, st.font_bold as WPARAM, 1);
 
-            // Загрузка сохранённого пути фона
             if let Ok(saved) = fs::read_to_string(CONFIG_FILE) {
                 let p = saved.trim();
                 if !p.is_empty() {
@@ -627,16 +622,14 @@ unsafe extern "system" fn wnd_proc(
                     FillRect(mem_dc, &client, st.brush_bg);
                 }
 
-                // Тонкая рамка окна
                 let pen = CreatePen(PS_SOLID, 1, rgb(0, 0, 0));
                 let old_pen = SelectObject(mem_dc, pen as HGDIOBJ);
-                let old_brush = SelectObject(mem_dc, GetStockObject(5)); // NULL_BRUSH
+                let old_brush = SelectObject(mem_dc, GetStockObject(5));
                 Rectangle(mem_dc, 0, 0, w, h);
                 SelectObject(mem_dc, old_brush);
                 SelectObject(mem_dc, old_pen);
                 DeleteObject(pen as HGDIOBJ);
 
-                // Заголовок
                 draw_text_left(mem_dc, "Monitor Off", 12, 8, rgb(255, 255, 255), st.font_bold);
 
                 if !st.running {
@@ -678,4 +671,109 @@ unsafe extern "system" fn wnd_proc(
 
                     let rem = st.remaining_secs;
                     let hours = rem / 3600;
-                    let mins = (rem %
+                    let mins = (rem % 3600) / 60;
+                    let secs = rem % 60;
+                    let time_str = if hours > 0 {
+                        format!("{hours:02}:{mins:02}:{secs:02}")
+                    } else {
+                        format!("{mins:02}:{secs:02}")
+                    };
+
+                    let mut val_rect = RECT {
+                        left: 50,
+                        top: 166,
+                        right: 400,
+                        bottom: 202,
+                    };
+                    draw_text_centered(
+                        mem_dc,
+                        &time_str,
+                        &mut val_rect,
+                        rgb(255, 80, 80),
+                        st.font_timer,
+                    );
+                }
+            }
+
+            BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
+            DeleteObject(mem_bmp as HGDIOBJ);
+            DeleteDC(mem_dc);
+
+            EndPaint(hwnd, &ps);
+            0
+        }
+
+        WM_DESTROY => {
+            let ptr = get_state(hwnd);
+            if !ptr.is_null() {
+                let mut st = Box::from_raw(ptr);
+                st.clear_bg();
+                DeleteObject(st.font_ui as HGDIOBJ);
+                DeleteObject(st.font_bold as HGDIOBJ);
+                DeleteObject(st.font_timer as HGDIOBJ);
+                DeleteObject(st.brush_bg as HGDIOBJ);
+                DeleteObject(st.brush_panel as HGDIOBJ);
+            }
+            PostQuitMessage(0);
+            0
+        }
+
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn main() {
+    unsafe {
+        let hinst = GetModuleHandleW(null()) as HINSTANCE;
+        let class_name = to_wide("MonitorOffGdiWindow");
+
+        let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, 0, 0, 0);
+
+        let mut wc: WNDCLASSEXW = zeroed();
+        wc.cbSize = size_of::<WNDCLASSEXW>() as u32;
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = Some(wnd_proc);
+        wc.hInstance = hinst;
+        wc.hIcon = icon;
+        wc.hIconSm = icon;
+        wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+        wc.hbrBackground = null_mut();
+        wc.lpszClassName = class_name.as_ptr();
+
+        RegisterClassExW(&wc);
+
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        let x = (screen_w - WIN_W) / 2;
+        let y = (screen_h - WIN_H) / 2;
+
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST,
+            class_name.as_ptr(),
+            to_wide("Monitor Off").as_ptr(),
+            WS_POPUP | WS_VISIBLE,
+            x,
+            y,
+            WIN_W,
+            WIN_H,
+            null_mut(),
+            null_mut(),
+            hinst,
+            null(),
+        );
+
+        if hwnd.is_null() {
+            return;
+        }
+
+        ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowTextW(hwnd, to_wide("Monitor Off").as_ptr());
+
+        let mut msg: MSG = zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
